@@ -1,0 +1,90 @@
+name: consume
+on: workflow_dispatch
+permissions:
+  contents: read
+  issues: write
+jobs:
+  approve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - id: gate
+        uses: docker://ghcr.io/venkatamutyala/manual-approval-image-test:v0.0.1@sha256:4048c08335ce84993490662ec389d2f7c04daa9cf89e908381870435020cf6a5
+        with:
+          secret: ${{ github.token }}
+          approvers: venkatamutyala
+          issue-title: "approve test ${{ github.run_id }}"
+          issue-labels: test-approve
+          polling-interval-seconds: 5
+          timeout-minutes: 8
+      - env:
+          STATUS: ${{ steps.gate.outputs.approval-status }}
+          BY: ${{ steps.gate.outputs.approved-by }}
+        run: |
+          echo "status=$STATUS by=$BY"
+          [ "$STATUS" = approved ] && [ "$BY" = venkatamutyala ]
+
+  timeout-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - id: gate
+        continue-on-error: true
+        uses: docker://ghcr.io/venkatamutyala/manual-approval-image-test:v0.0.1@sha256:4048c08335ce84993490662ec389d2f7c04daa9cf89e908381870435020cf6a5
+        with:
+          secret: ${{ github.token }}
+          approvers: venkatamutyala
+          issue-title: "arm64 timeout test ${{ github.run_id }}"
+          timeout-minutes: 1
+          polling-interval-seconds: 5
+      - env:
+          STATUS: ${{ steps.gate.outputs.approval-status }}
+          OUTCOME: ${{ steps.gate.outcome }}
+        run: |
+          echo "status=$STATUS outcome=$OUTCOME arch=$(uname -m)"
+          [ "$STATUS" = timed-out ] && [ "$OUTCOME" = failure ]
+
+  cancel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - id: gate
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: docker://ghcr.io/venkatamutyala/manual-approval-image-test:v0.0.1@sha256:4048c08335ce84993490662ec389d2f7c04daa9cf89e908381870435020cf6a5
+        with:
+          secret: ${{ github.token }}
+          approvers: venkatamutyala
+          issue-title: "cancel test ${{ github.run_id }}"
+          polling-interval-seconds: 5
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          STATUS: ${{ steps.gate.outputs.approval-status }}
+          ISSUE: ${{ steps.gate.outputs.issue-number }}
+        run: |
+          echo "status=$STATUS issue=$ISSUE"
+          [ "$STATUS" = cancelled ]
+          [ "$(gh api repos/$GITHUB_REPOSITORY/issues/$ISSUE --jq .state)" = closed ]
+
+  skipped:
+    runs-on: ubuntu-latest
+    steps:
+      - if: false
+        uses: docker://ghcr.io/venkatamutyala/manual-approval-image-test:v0.0.1@sha256:4048c08335ce84993490662ec389d2f7c04daa9cf89e908381870435020cf6a5
+        with:
+          secret: x
+          approvers: x
+
+  bad-input:
+    runs-on: ubuntu-latest
+    steps:
+      - id: gate
+        continue-on-error: true
+        uses: docker://ghcr.io/venkatamutyala/manual-approval-image-test:v0.0.1@sha256:4048c08335ce84993490662ec389d2f7c04daa9cf89e908381870435020cf6a5
+        with:
+          secret: ${{ github.token }}
+          approvers: ''
+          not-an-input: typo
+      - env:
+          OUTCOME: ${{ steps.gate.outcome }}
+        run: '[ "$OUTCOME" = failure ]'
