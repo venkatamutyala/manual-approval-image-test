@@ -883,3 +883,17 @@ func TestTimedOutWithNoSuccessfulCheckSaysSo(t *testing.T) {
 		t.Fatalf("minutes(1m) = %q", got)
 	}
 }
+
+// docker:// users get no defaults from action.yaml, so the code's defaults must match it.
+func TestLoadEnvironmentDefaultsMatchActionYAML(t *testing.T) {
+	keepWords(t)
+	setFakeEnv(t, map[string]string{envVarFailOnDenial: "", envVarExcludeWorkflowInitiatorAsApprover: ""})
+	a, polling, err := loadEnvironment(waitCtx(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.failOnDenial || a.closeIssueMeansDenial || a.allowCommentReasons || a.minimumApprovals != 0 || a.timeout != 0 || polling != 10*time.Second {
+		t.Fatalf("got failOnDenial=%t closeIssueMeansDenial=%t allowCommentReasons=%t minimumApprovals=%d timeout=%s polling=%s",
+			a.failOnDenial, a.closeIssueMeansDenial, a.allowCommentReasons, a.minimumApprovals, a.timeout, polling)
+	}
+}

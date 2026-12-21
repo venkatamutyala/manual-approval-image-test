@@ -11,8 +11,8 @@ GlueOps/manual-approval is a GitHub Action that pauses a workflow until listed a
 | `main.go`, `approval.go`, `approvers.go`, `constants.go`, `approvalstatus.go` | The action (Go). |
 | `*_test.go` | Unit tests against an `httptest` fake. Never call the real GitHub API from tests. |
 | `vendor/`, `go.mod`, `go.sum` | Committed dependencies. `vendor/` is what ships. |
-| `tools/Dockerfile` | Pinned dev/CI images (Go toolchain, golangci-lint) used by the Makefile. Not shipped. |
-| `.github/workflows/` | CI, CodeQL, dependency review, Scorecard, release-please, and E2E (runs the real action, opening and closing issues in this repo assigned to the approver it names). |
+| `tools/Dockerfile` | Pinned dev/CI images (Go toolchain, golangci-lint, BuildKit) used by the Makefile and workflows. Not shipped. |
+| `.github/workflows/` | CI, CodeQL, dependency review, Scorecard, release-please (also publishes the prebuilt image), and E2E (runs the real action, opening and closing issues in this repo assigned to the approver it names). |
 | `renovate.json` | Repo rules for the org's Renovate bot (dependency update PRs). |
 | `release-please-config.json`, `.release-please-manifest.json`, `CHANGELOG.md` | Release automation state, owned by release-please. |
 
@@ -33,7 +33,8 @@ CI runs the same targets, plus a smoke job that runs the image and the action (`
 ## Rules
 
 - **Credits stay.** Never remove or alter the copyright notices or the MIT permission text in `LICENSE`, the credits to Thomas Stringer and the upstream contributors, or the "Forked from" notes in `README.md`. Add GlueOps lines; don't replace theirs. CI checks all three.
-- **No published image.** `action.yaml` must keep `image: Dockerfile`. CI fails on any `docker://` reference.
+- **`action.yaml` builds from source.** It must keep `image: Dockerfile`; CI fails on any `docker://` reference. The prebuilt image is a separate way in (`uses: docker://ghcr.io/glueops/manual-approval:vX.Y.Z@sha256:…`), published by the `publish-image` job in `release-please.yaml` for each release.
+- **Never delete image versions** in `ghcr.io/glueops/manual-approval` or add a cleanup policy: consumers pin their digests, and deleting untagged versions breaks the multi-arch indexes.
 - **Pin everything.** Base images by digest (`name:tag@sha256:…`, multi-arch index digest); GitHub Actions by full commit SHA with a `# vX.Y.Z` comment; dependencies vendored. After changing `go.mod`, run `make tidy` and commit `vendor/`. Keep the Go version in `Dockerfile` and `tools/Dockerfile` the same (CI checks).
 - **Never use `pull_request_target` or `workflow_run`.** CI builds and runs PR code: fork PR code must never get a write token, and CI never gets secrets. The E2E workflow gets `issues: write` only on same-repo PRs, pushes to `main` and manual runs.
 - **Commits and PRs.** Squash merge; the PR title is the commit, so it must be a Conventional Commit (`feat:`, `fix:`, `build:`, `ci:`, `docs:`, `refactor:`, `test:`, `chore:`, `deps:`). Never write the literal CI skip marker (`[skip ci]` and its variants) in a commit message or PR body: GitHub then skips every workflow for that commit.
@@ -51,7 +52,8 @@ Check [upstream](https://github.com/trstringer/manual-approval) by hand from tim
 
 Settled; reviewers shouldn't re-raise these.
 
-- **Build from source** costs about 25–40s per job. ARC in Kubernetes mode can't build Dockerfile actions and is unsupported.
+- **Build from source** costs about 25–40s per job and needs BuildKit (the Dockerfile cross-compiles with `--platform=$BUILDPLATFORM`, which Docker's legacy builder can't parse). ARC in Kubernetes mode can't build Dockerfile actions and is unsupported.
+- **Prebuilt image, pinned by consumers:** `runs.image` can't take an input, so `action.yaml` doesn't reference the image and no digest is kept in the repo. Consumers pin `vX.Y.Z@sha256:…` themselves (Renovate updates it); the GitHub build-provenance attestation ties a digest to the release workflow on `main`. Images are built with cross-compiling (no QEMU) and without BuildKit attestations.
 - **Builder image from `mirror.gcr.io`** (same digest as Docker Hub) because consumers can't `docker login` before the runner builds the action. Runtime egress: `mirror.gcr.io` and `gcr.io` only. Google gives no SLA for the mirror.
 - **Container runs as root** (distroless static root variant). GitHub requires the default user for Docker actions.
 - **Release-please** (GlueOps template: `public-release-please` App token scoped to this repo, plain `vX.Y.Z` tags, every commit type in the changelog). The manifest started at upstream's last release, 1.13.1, with `bootstrap-sha` at the import commit so upstream's history isn't re-listed; the first fork release was v2.0.0.
@@ -68,5 +70,6 @@ Settled; reviewers shouldn't re-raise these.
 - **Accepted risks:**
   - The release-please App private key is an org secret visible to all GlueOps repos, so any org writer could read it from a branch workflow.
   - Base-image CVE fixes reach consumers only through a new release.
+  - Image tags can be pushed again: any repo writer can push to the package from a branch workflow, and a re-run of `publish-image` ("Re-run failed jobs"; "Re-run all jobs" skips it) moves the release's tags to a new build. Consumers pinned by digest aren't affected; the attestation shows which workflow and ref built a digest.
   - A hard kill (SIGKILL, lost runner) can leave an approval issue open.
 - **Deferred:** comment spam on a public repo (100 or more comments on the approval issue turns off conditional polling, so a long wait can use up the token's hourly quota; it can't forge an approval); comment-edit forgery (repo writers can edit an approver's comment); team pagination beyond 30 members; assignee fallback; permission-based and CODEOWNERS-based approvers; `GITHUB_TRIGGERING_ACTOR` for initiator exclusion.

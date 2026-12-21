@@ -31,8 +31,7 @@ jobs:
           SOURCE: ${{ github.server_url }}/${{ github.repository }}
         run: |
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker buildx create --use --driver docker-container \
-            --driver-opt image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+          make builder
           # GitHub's attestation below replaces BuildKit's own, which would add unknown/unknown entries to the index.
           docker buildx build --platform linux/amd64,linux/arm64 --provenance=false --sbom=false \
             --annotation "index,manifest:org.opencontainers.image.source=$SOURCE" \
@@ -51,3 +50,5 @@ jobs:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
+          # Storage records need artifact-metadata: write and only feed the org's linked-artifacts view.
+          create-storage-record: false

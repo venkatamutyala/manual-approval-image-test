@@ -1,5 +1,6 @@
 GO_IMAGE   := $(shell awk '$$1 == "FROM" && $$NF == "go" {print $$2}' tools/Dockerfile)
 LINT_IMAGE := $(shell awk '$$1 == "FROM" && $$NF == "lint" {print $$2}' tools/Dockerfile)
+BUILDKIT_IMAGE := $(shell awk '$$1 == "FROM" && $$NF == "buildkit" {print $$2}' tools/Dockerfile)
 IMAGE      := manual-approval:dev
 
 # Bare `make` must not rewrite go.mod, go.sum or vendor/.
@@ -30,6 +31,11 @@ test:
 lint:
 	$(RUN_RO) -e GOFLAGS=-mod=vendor -e GOPROXY=off -e GOLANGCI_LINT_CACHE=/tmp/lint-cache \
 		$(LINT_IMAGE) golangci-lint run
+
+.PHONY: builder
+# Multi-platform builds need a docker-container builder; this makes one the default.
+builder:
+	docker buildx create --use --driver docker-container --driver-opt image=$(BUILDKIT_IMAGE)
 
 .PHONY: build
 build:

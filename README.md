@@ -4,7 +4,7 @@
 [![ci](https://github.com/GlueOps/manual-approval/actions/workflows/ci.yaml/badge.svg)](https://github.com/GlueOps/manual-approval/actions/workflows/ci.yaml)
 
 > **Forked from [trstringer/manual-approval](https://github.com/trstringer/manual-approval)** by Thomas Stringer and its contributors, under the MIT license.
-> This fork builds the action from source at a pinned commit, so pinning `GlueOps/manual-approval@<commit-sha>` pins every line of code that runs.
+> This fork builds the action from source at a pinned commit, so pinning `GlueOps/manual-approval@<commit-sha>` pins every line of code that runs. Each release also publishes a [prebuilt image](#prebuilt-image) with build provenance, pinned by digest.
 
 Pause a GitHub Actions workflow until approvers approve it by commenting on an issue. Unlike [environment reviews](https://docs.github.com/en/actions/managing-workflow-runs/reviewing-deployments), it needs no environments and works on private repositories without GitHub Enterprise.
 
@@ -22,7 +22,7 @@ If you're coming from upstream [`trstringer/manual-approval@v1`](https://github.
 | `approval-status` values | `approved`, `denied` | Also `timed-out`, `cancelled`, `error` | **Action:** check `== 'approved'`, not `!= 'denied'`; a timeout, cancel or error would pass that check. |
 | `timeout-minutes` input (under `with:`) | Ignored | Stops waiting and fails as `timed-out`; comments after the deadline don't count | **Action:** if you still set it from upstream, it now takes effect. |
 | Team the token can't read | Treated as a username, so whoever owned that login could approve | Rejected unless that login can be assigned issues in the repo | **Action:** `GITHUB_TOKEN` can't read teams; use an App token with organization Members: read ([Tokens](#tokens)). |
-| What runs | A prebuilt image pulled by a tag that can be moved | Built from this repo's Dockerfile at the commit you pin | **Action:** needs a Linux runner that can build images and reach `mirror.gcr.io` and `gcr.io`; adds 25 to 40 seconds ([Runner requirements](#runner-requirements)). |
+| What runs | A prebuilt image pulled by a tag that can be moved | Built from this repo's Dockerfile at the commit you pin, or a [prebuilt image](#prebuilt-image) you pin by digest | **Action:** building needs a Linux runner that can build images and reach `mirror.gcr.io` and `gcr.io`, and adds 25 to 40 seconds; the prebuilt image skips both ([Runner requirements](#runner-requirements)). |
 | GitHub API fails while waiting | Reported as `denied`; with `fail-on-denial: false` the step passed | After 6 failed polls in a row: `error`, always fails, issue closed | An outage can't wave a deploy through. |
 | Custom words | Regular expressions; a trailing comma made a bare `.` count as approval | Matched literally; empty entries ignored; a word that's both approve and deny is rejected | A typo in your word list can't create an approval. |
 | Same approver in different case | `alice` and `Alice` could count as two approvals | Counts once | One person can't meet a minimum of 2 alone. |
@@ -48,9 +48,37 @@ git ls-remote --tags https://github.com/GlueOps/manual-approval v2.0.0
 
 Only pin SHAs that a release tag in this repo points to: a commit from any fork of it also resolves under this repo's name. Renovate (`helpers:pinGitHubActionDigests`) and Dependabot both keep a pinned SHA with a `# vX.Y.Z` comment up to date.
 
+## Prebuilt image
+
+Each release also publishes `ghcr.io/glueops/manual-approval:vX.Y.Z` for amd64 and arm64. Using it skips the image build: the runner pulls about 4 MB in a few seconds and doesn't need `mirror.gcr.io` or `gcr.io`. Pin the tag and its digest:
+
+```yaml
+- id: approval
+  uses: docker://ghcr.io/glueops/manual-approval:v2.1.0@sha256:<digest>
+  with:
+    secret: ${{ github.TOKEN }}
+    approvers: alice,bob
+```
+
+Inputs, outputs and defaults are the same as `uses: GlueOps/manual-approval@<commit-sha>`, with one difference: the runner doesn't check input names, so a misspelled input is silently ignored.
+
+Get the digest of a release (the `Digest:` line), and check that this repo's release workflow built it from the release's commit:
+
+```sh
+docker buildx imagetools inspect ghcr.io/glueops/manual-approval:v2.1.0
+git ls-remote --tags https://github.com/GlueOps/manual-approval v2.1.0
+gh attestation verify oci://ghcr.io/glueops/manual-approval@sha256:<digest> \
+  --repo GlueOps/manual-approval \
+  --source-digest <commit-sha> \
+  --signer-workflow GlueOps/manual-approval/.github/workflows/release-please.yaml \
+  --source-ref refs/heads/main
+```
+
+Renovate keeps the tag and digest up to date; Dependabot doesn't update `docker://` steps. Always pin the digest: a tag can be pushed again, a digest can't change.
+
 ## Quickstart
 
-Put the approval in its own job: the runner builds the action's image during **Set up job**, even if the approval step is later skipped. It needs a Linux runner that can build Docker images (see [Runner requirements](#runner-requirements)).
+Put the approval in its own job: the runner builds the action's image during **Set up job**, even if the approval step is later skipped. It needs a Linux runner that can build Docker images (see [Runner requirements](#runner-requirements)), or use the [prebuilt image](#prebuilt-image).
 
 ```yaml
 jobs:
@@ -82,9 +110,11 @@ jobs:
 
 ## Runner requirements
 
-- Linux runners that can build Docker images, amd64 or arm64. Windows and macOS runners aren't supported.
-- ARC runners in Kubernetes mode can't build Dockerfile actions and aren't supported.
-- The build pulls its base images from `mirror.gcr.io` and `gcr.io`; the action then talks only to the GitHub API. Building adds about 25 to 40 seconds to the job.
+- Linux runners with Docker, amd64 or arm64. Windows and macOS runners aren't supported.
+- ARC runners in Kubernetes mode can't run Docker actions and aren't supported.
+- `uses: GlueOps/manual-approval@<commit-sha>` builds the image. That needs BuildKit (the `docker-buildx` plugin, the default since Docker 23; Ubuntu's `docker.io` package doesn't install it), pulls base images from `mirror.gcr.io` and `gcr.io`, and adds about 25 to 40 seconds to the job.
+- The [prebuilt image](#prebuilt-image) is pulled from `ghcr.io` (blobs come from `pkg-containers.githubusercontent.com`) in a few seconds.
+- Either way, the action then talks only to the GitHub API.
 
 ## Outcomes
 
@@ -182,7 +212,7 @@ Tokens expire: an App installation token after 1 hour, `GITHUB_TOKEN` after 24 h
 For the full list of differences, see [How this fork differs](#how-this-fork-differs).
 
 1. Replace `trstringer/manual-approval@v1` with `GlueOps/manual-approval@<commit-sha> # v2.0.0` (see [Pinning a version](#pinning-a-version)). Input names are unchanged.
-2. Check the runner can build the image: it adds 25 to 40 seconds and needs `mirror.gcr.io` and `gcr.io` (see [Runner requirements](#runner-requirements)).
+2. Check the runner can build the image: it adds 25 to 40 seconds and needs BuildKit, `mirror.gcr.io` and `gcr.io` (see [Runner requirements](#runner-requirements)). Or use the [prebuilt image](#prebuilt-image), which skips the build, like upstream's image did.
 3. Make every check of `approval-status` compare against `'approved'`; it can now also be `timed-out`, `cancelled` or `error`.
 4. Remove `timeout-minutes` from `with:` unless you want it to take effect.
 
