@@ -1,0 +1,115 @@
+name: CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Tidy, test, lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Action builds from the local Dockerfile
+        run: |
+          if grep -n 'docker://' action.yaml; then
+            echo "::error file=action.yaml::action.yaml must use 'image: Dockerfile', not a docker:// image"
+            exit 1
+          fi
+
+      - name: Upstream copyright and fork notice are intact
+        run: |
+          grep -qxF 'Copyright (c) 2022 Thomas Stringer' LICENSE || { echo "::error file=LICENSE::Thomas Stringer's copyright line must stay (see AGENTS.md)"; exit 1; }
+          # sha256 of upstream's MIT permission and warranty text, from "Permission is hereby granted" to the end
+          sum=$(sed -n '/^Permission is hereby granted/,$p' LICENSE | sha256sum | cut -d' ' -f1)
+          [ "$sum" = f9c4c77baa3828004ee54b8a4f2db2e88ed44a6237a493965bf551fac0fcb62d ] || { echo "::error file=LICENSE::the MIT permission notice must stay unchanged (see AGENTS.md)"; exit 1; }
+          grep -qF 'Forked from [trstringer/manual-approval](https://github.com/trstringer/manual-approval)' README.md || { echo "::error file=README.md::the 'Forked from' notice must stay (see AGENTS.md)"; exit 1; }
+
+      - name: CI and the shipped image use the same Go version
+        run: |
+          shipped=$(grep -oE 'golang:[0-9.]+' Dockerfile)
+          tools=$(grep -oE 'golang:[0-9.]+' tools/Dockerfile)
+          if [ "$shipped" != "$tools" ]; then
+            echo "::error::Dockerfile uses $shipped but tools/Dockerfile uses $tools; bump both together"
+            exit 1
+          fi
+
+      - name: go.mod, go.sum and vendor/ are tidy
+        run: make tidy-check
+
+      - name: Test
+        run: make test
+
+      - name: Lint
+        run: make lint
+
+  smoke:
+    name: Smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Build image
+        run: make build
+
+      # The release job pushes both; a broken arm64 build would otherwise surface only after tagging.
+      - name: Image builds for amd64 and arm64
+        run: |
+          docker buildx create --use --driver docker-container \
+            --driver-opt image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+          docker buildx build --platform linux/amd64,linux/arm64 --provenance=false --sbom=false --output type=cacheonly .
+
+      - name: Image rejects missing approvers
+        run: |
+          set +e
+          out=$(docker run --rm \
+            -e GITHUB_REPOSITORY=example/repo -e GITHUB_RUN_ID=1 -e GITHUB_REPOSITORY_OWNER=example \
+            -e INPUT_SECRET=dummy manual-approval:dev 2>&1)
+          code=$?
+          set -e
+          # The output holds an ::error:: line; print it without making an annotation.
+          token="smoke-$RANDOM$RANDOM"
+          echo "::stop-commands::$token"
+          echo "$out"
+          echo "::$token::"
+          if [ "$code" -ne 1 ]; then echo "::error::expected exit 1, got $code"; exit 1; fi
+          if ! grep -qF 'input approvers has no names' <<<"$out"; then
+            echo "::error::unexpected error text"; exit 1
+          fi
+
+      # Runs through action.yaml, so the runner builds image: Dockerfile itself.
+      - name: Run the action with no approvers
+        id: gate
+        continue-on-error: true
+        uses: ./
+        with:
+          secret: dummy
+          approvers: ''
+
+      - name: Action failed before creating an issue
+        env:
+          OUTCOME: ${{ steps.gate.outcome }}
+          STATUS: ${{ steps.gate.outputs.approval-status }}
+          ISSUE: ${{ steps.gate.outputs.issue-number }}
+        run: |
+          if [ "$OUTCOME" != failure ]; then echo "::error::expected failure, got $OUTCOME"; exit 1; fi
+          if [ -n "$STATUS$ISSUE" ]; then echo "::error::expected no outputs, got status=$STATUS issue=$ISSUE"; exit 1; fi

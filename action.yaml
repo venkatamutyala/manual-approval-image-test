@@ -1,0 +1,85 @@
+name: Manual Workflow Approval
+description: Pause a workflow and get user approval to continue
+branding:
+  icon: pause
+  color: yellow
+inputs:
+  approvers:
+    description: Comma-separated GitHub usernames or org team slugs
+    required: true
+  secret:
+    description: Secret
+    required: true
+  minimum-approvals:
+    description: Minimum number of approvals to progress workflow (0 or unset means all approvers)
+    required: false
+  issue-title:
+    description: The custom subtitle for the issue
+    required: false
+  issue-body:
+    description: The custom body for the issue
+    required: false
+  issue-body-file-path:
+    description: The file path to a custom body for the issue
+    required: false
+  issue-labels:
+    description: Labels to add to the issue
+    required: false
+  exclude-workflow-initiator-as-approver:
+    description: Whether or not to filter out the user who initiated the workflow as an approver if they are in the approvers list
+    required: false
+    default: 'false'
+  additional-approved-words:
+    description: Comma separated list of words that can be used to approve beyond the defaults. Matched literally, ignoring case.
+    required: false
+    default: ''
+  additional-denied-words:
+    description: Comma separated list of words that can be used to deny beyond the defaults. Matched literally, ignoring case.
+    required: false
+    default: ''
+  target-repository-owner:
+    description: Owner of the repository in which the issue will be created.
+    default: ''
+  target-repository:
+    description: Name of the repository in which the issue will be created.
+    default: ''
+  fail-on-denial:
+    description: Whether or not to fail the workflow if the approval is denied
+    required: false
+    default: 'true'
+  polling-interval-seconds:
+    description: Number of seconds to wait between polling GitHub API for approval status
+    required: false
+    default: '10'
+  close-issue-means-denial:
+    description: >
+      If true, closing the approval issue without an explicit approval
+      comment will be treated as a denial. Disabled by default.
+    required: false
+    default: "false"
+  timeout-minutes:
+    description: >
+      Stop waiting after this many minutes (1 to 50400) and fail with
+      approval-status timed-out. Unset means no timeout. A step or job
+      timeout-minutes stops the action as cancelled, so make it longer than this.
+    required: false
+  allow-comment-reasons:
+    description: >
+      If true, the first line must contain only the approval or denial keyword,
+      optionally followed by "." or "!". An explanation can follow on later lines.
+    required: false
+    default: "false"
+outputs:
+  issue-number:
+    description: The number of the issue created
+  issue-url:
+    description: The URL of the issue created
+  approval-status:
+    description: How the approval ended ("approved", "denied", "timed-out", "cancelled" or "error"). Only "approved", or "denied" with fail-on-denial false, lets the step pass.
+  approved-by:
+    description: Comma-separated approvers whose approvals counted, as listed in approvers or as team members; empty unless approved
+  approval-comment:
+    description: The comment that met the approval threshold, or empty if unavailable or over 64 KiB
+runs:
+  using: docker
+  image: Dockerfile

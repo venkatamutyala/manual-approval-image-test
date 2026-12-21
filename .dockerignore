@@ -1,0 +1,7 @@
+# Allowlist: only what the build needs. Order matters; keep the test exclusion last.
+*
+!go.mod
+!go.sum
+!**/*.go
+!vendor/
+**/*_test.go
